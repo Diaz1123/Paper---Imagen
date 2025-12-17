@@ -1,15 +1,19 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import { Header } from './components/Header';
 import { FileUploader } from './components/FileUploader';
 import { extractTextFromFile } from './services/fileService';
 import { analyzeTextAndCreatePrompts, generateImage } from './services/geminiService';
 import { GeneratedImage, ProcessingState } from './types';
-import { Loader2, Download, AlertCircle, Image as ImageIcon, Settings2, RefreshCw } from 'lucide-react';
+import { Loader2, Download, AlertCircle, Image as ImageIcon, Settings2, RefreshCw, MessageSquare, X, Camera } from 'lucide-react';
 
 const App: React.FC = () => {
   const [file, setFile] = useState<File | null>(null);
+  const [guideComments, setGuideComments] = useState<string>('');
+  const [referenceImage, setReferenceImage] = useState<{ data: string, mimeType: string } | null>(null);
   const [processingState, setProcessingState] = useState<ProcessingState>({ status: 'idle' });
   const [generatedImages, setGeneratedImages] = useState<GeneratedImage[]>([]);
+  
+  const refImageInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileSelect = (selectedFile: File) => {
     setFile(selectedFile);
@@ -17,11 +21,30 @@ const App: React.FC = () => {
     setProcessingState({ status: 'idle' });
   };
 
+  const handleReferenceImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const base64String = (reader.result as string).split(',')[1];
+        setReferenceImage({
+          data: base64String,
+          mimeType: file.type
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const removeReferenceImage = () => {
+    setReferenceImage(null);
+    if (refImageInputRef.current) refImageInputRef.current.value = '';
+  };
+
   const processFileAndGenerate = useCallback(async () => {
     if (!file) return;
 
     try {
-      // Step 1: Parsing
       setProcessingState({ status: 'parsing', message: 'Extrayendo texto del documento...' });
       const text = await extractTextFromFile(file);
       
@@ -29,20 +52,18 @@ const App: React.FC = () => {
         throw new Error("No se pudo extraer suficiente texto del archivo.");
       }
 
-      // Step 2: Analyzing & Prompting
-      setProcessingState({ status: 'analyzing', message: 'Analizando contenido y diseñando conceptos...' });
-      const prompts = await analyzeTextAndCreatePrompts(text);
+      setProcessingState({ status: 'analyzing', message: 'Diseñando conceptos visuales...' });
+      const prompts = await analyzeTextAndCreatePrompts(text, guideComments);
       
       if (prompts.length === 0) {
-        throw new Error("No se pudieron generar prompts a partir del texto.");
+        throw new Error("No se pudieron generar conceptos a partir del texto.");
       }
 
-      // Step 3: Generating Images
-      setProcessingState({ status: 'generating', message: `Generando imágenes con Nano Banana...` });
+      setProcessingState({ status: 'generating', message: `Generando ilustraciones (diversificando estilos)...` });
       
       const imagePromises = prompts.map(async (prompt, index) => {
         try {
-          const url = await generateImage(prompt);
+          const url = await generateImage(prompt, referenceImage || undefined);
           if (url) {
             return {
               id: `img-${Date.now()}-${index}`,
@@ -73,85 +94,130 @@ const App: React.FC = () => {
         message: error.message || 'Ocurrió un error inesperado.' 
       });
     }
-  }, [file]);
+  }, [file, guideComments, referenceImage]);
+
+  const isProcessing = ['parsing', 'analyzing', 'generating'].includes(processingState.status);
 
   return (
     <div className="min-h-screen flex flex-col bg-stone-50 font-sans text-stone-900">
       <Header />
 
       <main className="flex-grow container mx-auto px-4 py-8 max-w-5xl">
-        
         <div className="space-y-8">
           
-          {/* Configuration & Upload Section */}
           <section className="bg-white p-6 rounded-xl shadow-sm border border-stone-200">
-            <h2 className="text-xl font-serif font-bold text-stone-800 mb-4 flex items-center">
+            <h2 className="text-xl font-serif font-bold text-stone-800 mb-6 flex items-center">
               <Settings2 className="w-5 h-5 mr-2 text-stone-500" />
-              Archivo y Procesamiento
+              Configuración de la Ilustración
             </h2>
             
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="md:col-span-1 space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+              {/* Left Column: Documentation */}
+              <div className="space-y-6">
                 <div>
-                   <p className="text-sm text-stone-600">
-                     <span className="font-semibold">Instrucciones:</span>
-                     <br/>
-                     Sube tu artículo (PDF o DOCX). La herramienta analizará el contenido para crear dos propuestas gráficas alineadas con la estética académica de El Colegio de México.
-                   </p>
-                   <p className="text-xs text-stone-500 mt-3 italic">
-                     Modo Gratuito: Generación rápida optimizada.
-                   </p>
+                  <label className="block text-sm font-semibold text-stone-700 mb-2 flex items-center">
+                    <ImageIcon className="w-4 h-4 mr-2" />
+                    1. Artículo Principal (PDF/DOCX)
+                  </label>
+                  <FileUploader 
+                    onFileSelect={handleFileSelect} 
+                    disabled={isProcessing} 
+                  />
+                  {file && (
+                    <div className="mt-2 text-xs font-medium text-emerald-600 flex items-center">
+                      ✓ Archivo cargado: {file.name}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-sm font-semibold text-stone-700 mb-2 flex items-center">
+                    <Camera className="w-4 h-4 mr-2" />
+                    2. Imagen de Referencia (Opcional)
+                  </label>
+                  {!referenceImage ? (
+                    <div 
+                      onClick={() => !isProcessing && refImageInputRef.current?.click()}
+                      className={`border-2 border-dashed rounded-lg p-4 text-center cursor-pointer hover:bg-stone-50 transition-colors ${isProcessing ? 'opacity-50' : ''}`}
+                    >
+                      <span className="text-xs text-stone-500">Haz clic para usar una imagen como base</span>
+                      <input 
+                        type="file" 
+                        ref={refImageInputRef}
+                        className="hidden" 
+                        accept="image/*"
+                        onChange={handleReferenceImageUpload}
+                        disabled={isProcessing}
+                      />
+                    </div>
+                  ) : (
+                    <div className="relative inline-block group">
+                      <img 
+                        src={`data:${referenceImage.mimeType};base64,${referenceImage.data}`} 
+                        alt="Reference" 
+                        className="h-24 w-24 object-cover rounded-lg border border-stone-200"
+                      />
+                      <button 
+                        onClick={removeReferenceImage}
+                        className="absolute -top-2 -right-2 bg-red-500 text-white p-1 rounded-full shadow-md hover:bg-red-600 transition-colors"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              <div className="md:col-span-2">
-                <FileUploader 
-                  onFileSelect={handleFileSelect} 
-                  disabled={['parsing', 'analyzing', 'generating'].includes(processingState.status)} 
-                />
-                
-                {file && (
-                   <div className="mt-4 flex items-center justify-between bg-stone-100 p-3 rounded text-sm">
-                     <span className="font-medium text-stone-700 truncate">{file.name}</span>
-                     <button
-                       onClick={processFileAndGenerate}
-                       disabled={['parsing', 'analyzing', 'generating'].includes(processingState.status)}
-                       className={`
-                         flex items-center px-4 py-2 rounded text-white font-medium transition-colors
-                         ${['parsing', 'analyzing', 'generating'].includes(processingState.status)
-                           ? 'bg-stone-400 cursor-not-allowed'
-                           : 'bg-stone-800 hover:bg-stone-900'
-                         }
-                       `}
-                     >
-                       {['parsing', 'analyzing', 'generating'].includes(processingState.status) ? (
-                         <>
-                           <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                           Procesando...
-                         </>
-                       ) : (
-                         <>
-                           <ImageIcon className="w-4 h-4 mr-2" />
-                           Generar Imágenes
-                         </>
-                       )}
-                     </button>
-                   </div>
-                )}
+              {/* Right Column: Guidance */}
+              <div className="space-y-6">
+                <div>
+                  <label className="block text-sm font-semibold text-stone-700 mb-2 flex items-center">
+                    <MessageSquare className="w-4 h-4 mr-2" />
+                    3. Comentarios Guía
+                  </label>
+                  <textarea
+                    value={guideComments}
+                    onChange={(e) => setGuideComments(e.target.value)}
+                    placeholder="Ej: 'Usa una paleta de colores ocre', 'Incluye elementos de arquitectura brutalista', 'Estilo minimalista'..."
+                    disabled={isProcessing}
+                    className="w-full h-40 rounded-lg border-stone-300 shadow-sm focus:ring-stone-500 focus:border-stone-500 text-sm p-4 bg-stone-50 resize-none border"
+                  />
+                  <p className="text-[10px] text-stone-400 mt-2 uppercase tracking-wider font-bold">
+                    Nota: No se generarán rostros visibles. Se priorizará el contexto mexicano.
+                  </p>
+                </div>
+
+                <div className="pt-2">
+                  <button
+                    onClick={processFileAndGenerate}
+                    disabled={!file || isProcessing}
+                    className={`
+                      w-full flex items-center justify-center px-6 py-3 rounded-lg text-white font-bold transition-all shadow-md
+                      ${!file || isProcessing
+                        ? 'bg-stone-300 cursor-not-allowed shadow-none'
+                        : 'bg-stone-900 hover:bg-stone-800 active:scale-95'
+                      }
+                    `}
+                  >
+                    {isProcessing ? (
+                      <>
+                        <Loader2 className="w-5 h-5 mr-3 animate-spin" />
+                        {processingState.message}
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="w-5 h-5 mr-3" />
+                        Generar Ilustraciones
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
           </section>
 
-          {/* Status Messages */}
-          {processingState.status !== 'idle' && processingState.status !== 'completed' && (
-            <div className="text-center py-12">
-              <Loader2 className="w-12 h-12 mx-auto text-stone-400 animate-spin mb-4" />
-              <p className="text-stone-600 font-medium text-lg">{processingState.message}</p>
-            </div>
-          )}
-
           {processingState.status === 'error' && (
-            <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded shadow-sm">
+            <div className="bg-red-50 border-l-4 border-red-500 p-4 rounded shadow-sm animate-shake">
               <div className="flex">
                 <AlertCircle className="w-5 h-5 text-red-600 mr-3" />
                 <div>
@@ -166,30 +232,23 @@ const App: React.FC = () => {
           {processingState.status === 'completed' && generatedImages.length > 0 && (
             <section className="space-y-6 animate-fade-in">
               <div className="flex items-center justify-between border-b border-stone-200 pb-4">
-                <h2 className="text-2xl font-serif font-bold text-stone-800">Resultados Generados</h2>
-                <button 
-                  onClick={processFileAndGenerate}
-                  className="flex items-center text-sm text-stone-600 hover:text-stone-900"
-                >
-                  <RefreshCw className="w-4 h-4 mr-1" />
-                  Regenerar
-                </button>
+                <h2 className="text-2xl font-serif font-bold text-stone-800">Resultados</h2>
               </div>
               
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 {generatedImages.map((img, idx) => (
-                  <div key={img.id} className="bg-white p-4 rounded-xl shadow-lg border border-stone-100 flex flex-col">
-                    <div className="aspect-square w-full bg-stone-100 rounded-lg overflow-hidden mb-4 relative group">
+                  <div key={img.id} className="bg-white p-4 rounded-xl shadow-lg border border-stone-100 flex flex-col group hover:shadow-xl transition-shadow">
+                    <div className="aspect-square w-full bg-stone-100 rounded-lg overflow-hidden mb-4 relative">
                       <img 
                         src={img.url} 
                         alt={`Generated illustration ${idx + 1}`} 
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
                       />
-                      <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-20 transition-all duration-300 flex items-center justify-center opacity-0 group-hover:opacity-100">
+                      <div className="absolute inset-0 bg-stone-900 bg-opacity-0 group-hover:bg-opacity-40 transition-all duration-300 flex items-center justify-center opacity-0 group-hover:opacity-100">
                         <a 
                           href={img.url} 
-                          download={`colmex-illustration-${idx+1}.png`}
-                          className="bg-white text-stone-900 px-4 py-2 rounded-full font-medium shadow-lg flex items-center transform translate-y-2 group-hover:translate-y-0 transition-transform"
+                          download={`colmex-${idx+1}.png`}
+                          className="bg-white text-stone-900 px-6 py-3 rounded-full font-bold shadow-xl flex items-center transform translate-y-4 group-hover:translate-y-0 transition-transform"
                         >
                           <Download className="w-4 h-4 mr-2" />
                           Descargar PNG
@@ -198,9 +257,9 @@ const App: React.FC = () => {
                     </div>
                     
                     <div className="flex-grow">
-                      <h4 className="font-serif font-bold text-lg text-stone-800 mb-2">Opción {idx + 1}</h4>
-                      <div className="bg-stone-50 p-3 rounded text-xs text-stone-600 font-mono overflow-y-auto max-h-32 border border-stone-200">
-                        <strong>Prompt:</strong> {img.prompt}
+                      <h4 className="font-serif font-bold text-lg text-stone-800 mb-2">Propuesta Académica {idx + 1}</h4>
+                      <div className="bg-stone-50 p-4 rounded-lg text-xs text-stone-500 border border-stone-100 italic">
+                        "{img.prompt.substring(0, 150)}..."
                       </div>
                     </div>
                   </div>
@@ -212,10 +271,14 @@ const App: React.FC = () => {
         </div>
       </main>
 
-      <footer className="bg-stone-100 py-6 border-t border-stone-200 mt-auto">
-        <div className="container mx-auto px-4 text-center text-stone-500 text-sm">
-          <p>© {new Date().getFullYear()} Herramienta Experimental de Ilustración Académica</p>
-          <p className="mt-1 text-xs">Desarrollado con Gemini 2.5 Flash Image (Nano Banana)</p>
+      <footer className="bg-stone-100 py-8 border-t border-stone-200 mt-auto">
+        <div className="container mx-auto px-4 text-center">
+          <p className="text-stone-500 text-sm font-medium">© {new Date().getFullYear()} El Colegio de México | Herramienta de Ilustración</p>
+          <div className="flex justify-center gap-4 mt-2">
+            <span className="text-[10px] text-stone-400 font-mono">MODEL: NANO BANANA</span>
+            <span className="text-[10px] text-stone-400 font-mono">CONTEXT: MX</span>
+            <span className="text-[10px] text-stone-400 font-mono">PRIVACY: NO FACES</span>
+          </div>
         </div>
       </footer>
     </div>

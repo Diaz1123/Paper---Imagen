@@ -5,29 +5,40 @@ const getClient = () => {
   return new GoogleGenAI({ apiKey: process.env.API_KEY });
 };
 
-export const analyzeTextAndCreatePrompts = async (text: string): Promise<string[]> => {
+export const analyzeTextAndCreatePrompts = async (text: string, guide: string): Promise<string[]> => {
   const ai = getClient();
   
-  // Truncate text to avoid token limits (approx 20k chars is plenty for context)
+  // Truncate text to avoid token limits
   const truncatedText = text.slice(0, 30000);
 
   const systemInstruction = `
-    You are an expert art director for "El Colegio de México", a prestigious academic institution in Latin America.
-    Your task is to analyze academic texts and generate 2 distinct, highly descriptive image generation prompts.
+    You are an expert art director for "El Colegio de México".
+    Analyze academic texts and user guidance to generate 2 distinct, descriptive image generation prompts.
     
-    The images should:
-    - Be illustrative thumbnails for a journal article.
-    - Be professional, intellectual, and aesthetically pleasing (high contrast, academic palette, e.g., earth tones, deep blues, slate).
-    - Reflect a clear Latin American perspective in settings, demographics, and cultural markers.
-    - Strictly adhere to gender equity (balanced representation, non-stereotypical roles).
-    - Avoid text in the image.
+    CRITICAL CONSTRAINTS:
+    1. **NO VISIBLE FACES**: Absolutely no identifiable faces or facial features. 
+    2. **DIVERSIFY VISUALS**: Do not over-rely on hands. Use a wide range of academic and cultural symbols: 
+       - Architectural details (Mexican colonial, modern, or brutalist styles).
+       - Objects: archaeological pieces, books, vintage typewriters, specific flora (agaves, cempasúchil), textiles (huipiles patterns).
+       - Landscapes: valley of Mexico, rural areas, urban textures of Mexico City.
+       - Metaphors: blurred movement, shadows, silhouettes, over-the-shoulder views.
+    3. **MEXICAN CONTEXT**: Phenotypes, colors (terracotta, bougainvillea pink, deep indigo), and settings must feel authentic to Mexico.
+    4. **GENDER EQUITY**: Symbolic representation should be balanced.
+    5. **NO TEXT**: No letters or words in the images.
     
     Return a JSON object with an array of 2 strings under the key "prompts".
   `;
 
+  const userPrompt = `
+    ARTICLE TEXT: ${truncatedText}
+    USER GUIDE COMMENTS: ${guide || "No specific guide provided."}
+    
+    Generate 2 prompts based on the above.
+  `;
+
   const response = await ai.models.generateContent({
     model: "gemini-2.5-flash",
-    contents: `Analyze the following text and generate 2 distinct image prompts adhering to the system instructions.\n\nText excerpt:\n${truncatedText}`,
+    contents: userPrompt,
     config: {
       systemInstruction: systemInstruction,
       responseMimeType: "application/json",
@@ -57,15 +68,24 @@ export const analyzeTextAndCreatePrompts = async (text: string): Promise<string[
   return [];
 };
 
-export const generateImage = async (prompt: string): Promise<string | null> => {
+export const generateImage = async (prompt: string, referenceImageData?: { data: string, mimeType: string }): Promise<string | null> => {
   const ai = getClient();
   
   try {
+    const parts: any[] = [{ text: prompt }];
+    
+    if (referenceImageData) {
+      parts.push({
+        inlineData: {
+          data: referenceImageData.data,
+          mimeType: referenceImageData.mimeType
+        }
+      });
+    }
+
     const response = await ai.models.generateContent({
       model: 'gemini-2.5-flash-image',
-      contents: {
-        parts: [{ text: prompt }]
-      },
+      contents: { parts },
       config: {
         imageConfig: {
           aspectRatio: "1:1"
